@@ -1,3 +1,4 @@
+/* The 2015 stylesheet, with a few 2026 additions at the end. */
 body {
   margin: 0 auto;
   max-width: 600px;
@@ -101,4 +102,18 @@ table, th, td {
     padding: 5px 15px;
     transform: translateX(30px) translateY(-10px);
     position: absolute;
+}
+
+/* 2026 */
+* { box-sizing: border-box; }
+body { padding: 24px 16px 32px; }
+h2.score { color: #000; margin: 0 0 16px; }
+.status { text-align: center; color: #eee; min-height: 1.5em; margin: 16px 0 0; }
+.piece { width: min(40px, calc((100vw - 64px) / 8)); height: min(40px, calc((100vw - 64px) / 8)); }
+.button { touch-action: manipulation; }
+td { touch-action: manipulation; }
+.about { color: #bbb; font-size: 13px; line-height: 1.5; text-align: center; }
+.about a { color: #9fd4ff; }
+@media (max-width: 480px) {
+  .button { width: auto; margin: 0 4px; font-size: 15px; white-space: nowrap; }
 }

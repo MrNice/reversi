@@ -1,0 +1,21 @@
+// reversi: Reversi in ClojureScript (2015), revived. Static game in ./dist/reversi.
+// Routed only at pixelicious.com/reversi*, which is more specific than the main
+// site's pixelicious.com/* route, so it wins there and nothing else on the zone changes.
+// No DNS records, no custom domains, no wildcards.
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "reversi",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-11-18",
+  "workers_dev": true,
+  "preview_urls": false,
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "none"
+  },
+  "routes": [
+    { "pattern": "pixelicious.com/reversi*", "zone_name": "pixelicious.com" }
+  ]
+}

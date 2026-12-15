@@ -1,21 +1,21 @@
 (ns reversi.core
-  (:require [reagent.core :as reagent :refer [atom]]
-            [reagent.session :as session]
-            [cljs.core.async :refer [chan sliding-buffer timeout <! put! take! alts!]]
-            [alandipert.storage-atom :refer [local-storage]])
-  (:require-macros [cljs.core.async.macros :refer [go go-loop]]))
+  (:require [reversi.dom :as dom :refer [persisted]]
+            [cljs.core.async :refer [chan sliding-buffer timeout <! >! put! go-loop]]))
 
-(defonce *flags* (local-storage (atom {:watch false :debug true}) :flags))
+;; 2026 revival: reagent 0.5 and storage-atom are replaced by reversi.dom,
+;; and the blocking alerts by a status line. The game logic is unchanged.
+(defonce flags (persisted {:watch false :debug false} :flags))
+(defonce status (atom "Your move. You are black."))
 
 (defn flag [k]
-  "Helper function to get keys out of the *flags* atom easily
+  "Helper function to get keys out of the flags atom easily
    Example: (if (flag :debug) (pr-str 'Debugging'))"
-  (k @*flags*))
+  (k @flags))
 
 (defn flip-bool [k]
   "Returns a function that flips a boolean, such as watch
    debug mode toggles. Simply pass it the key to change.
-   For example: (swap! *flags* (flip-bool :debug))"
+   For example: (swap! flags (flip-bool :debug))"
   (fn [m] (conj m [k (not (k m))])))
 
 (def flip (memoize flip-bool))
@@ -54,7 +54,7 @@
   "Creates a start-of-game board object"
   (apply-moves initial-board (make-empty-board)))
 
-(defonce board (local-storage (atom (initialize-board)) :board))
+(defonce board (persisted (initialize-board) :board))
 
 (defn apply-moves! [moves]
   "Put a set of moves onto the board"
@@ -148,8 +148,9 @@
 (defonce player-chan (chan (sliding-buffer 1)))
 (defn handle-player-move [x y]
   (if-let [moves (valid-move? "black" x y @board)]
-    (put! player-chan moves)
-    (js/alert "Not a valid move! Please try again!")))
+    (do (reset! status "Thinking...")
+        (put! player-chan moves))
+    (reset! status "Not a valid move! Please try again!")))
 
 ;;--- AI Computer stuff
 (defn compute-move [moves]
@@ -166,7 +167,7 @@
 (defonce player-move (chan (sliding-buffer 1)))
 (defonce player-loop
   (go-loop []
-    (let [go (<! get-player-move)]
+    (let [_ (<! get-player-move)]
       (if-let [moves (any-moves? "black")]
         (if (flag :watch)
           (do (<! (timeout 200))
@@ -182,7 +183,7 @@
 (defonce get-computer-move (chan (sliding-buffer 1)))
 (defonce computer-move (chan (sliding-buffer 1)))
 (defonce computer-loop (go-loop []
-  (let [go (<! get-computer-move)]
+  (let [_ (<! get-computer-move)]
     (<! (timeout (if (flag :watch) 200 1500)))
     (if-let [moves (any-moves? "white")]
       (>! computer-move (compute-move moves))
@@ -199,16 +200,22 @@
 (defonce game-loop (go-loop []
   (if-not (or (any-moves? "black") (any-moves? "white"))
     (do
-      (js/alert
-        (if (> (count-black @board)
-               (count-white @board))
-            "You Win!"
-            "You lose, try again?"))
+      (reset! status
+        (let [b (count-black @board) w (count-white @board)]
+          (str (cond (> b w) "You Win!"
+                     (= b w) "A draw."
+                     :else "You lose, try again?")
+               " Final score " b " : " w ". New game started.")))
+      (<! (timeout 3000))
       (reset! board (initialize-board))))
   (>! get-player-move true)
   (apply-moves! (<! player-move))
+  (when-not (any-moves? "black")
+    (reset! status "No moves for black, passing."))
   (>! get-computer-move true)
   (apply-moves! (<! computer-move))
+  (when (any-moves? "black")
+    (reset! status (if (flag :watch) "Watching the computer play itself." "Your move.")))
   (recur)))
 
 ;;--- VIEWS --------------------------------------------------------------------
@@ -220,7 +227,7 @@
 
 ;; Board rendering functions
 (defn render-cell [x y color]
-  (let [debug (:debug @*flags*)]
+  (let [debug (:debug @flags)]
     ^{:key (str x y debug)}
     [:td
       [:a {:title (str x ", " y) :class (if debug "tooltip" "")}
@@ -237,14 +244,15 @@
 ;;--- Button Views and State Helpers
 (defn forfeit []
   "Forfeit button resets the game state"
-  [:div.button {:on-click #(reset! board (initialize-board))} "Forfeit"])
+  [:div.button {:on-click #(do (reset! board (initialize-board))
+                               (reset! status "New game. Your move."))} "Forfeit"])
 
 (defn toggle-debug []
   "Flip the debug button"
-  (swap! *flags* (flip :debug)) (reagent/flush))
+  (swap! flags (flip :debug)))
 
 (defn debug-button []
-  (let [debug (:debug @*flags*)]
+  (let [debug (:debug @flags)]
     [:div.button {:on-click toggle-debug
       :style (if debug {:background-color "rgb(227, 87, 87)"}
                        {:background-color "#fff"})}
@@ -254,13 +262,13 @@
   "Flip the watch toggle, and also shove a move into
    the player's channel if we click watch. This is why
    we use a sliding buffer"
-  (if-not (:watch @*flags*)
+  (if-not (:watch @flags)
     (if-let [moves (any-moves? "black")]
       (put! player-chan (compute-move moves))))
-  (swap! *flags* (flip :watch)))
+  (swap! flags (flip :watch)))
 
 (defn watch-button []
-  (let [watch (:watch @*flags*)]
+  (let [watch (:watch @flags)]
     [:div.button {:on-click toggle-watch
       :style (if watch {:background-color "rgb(0, 255, 247)"}
                        {:background-color "#fff"})}
@@ -277,12 +285,15 @@
   [:div
     [score @board]
     [render-board @board]
+    [:p.status @status]
     [buttons]])
 
 ;; -------------------------
 ;; Initialize app
 (defn mount-root []
-  (reagent/render [reversi] (.getElementById js/document "app")))
+  (dom/mount! reversi (.getElementById js/document "app") board flags status))
 
-(defn init! []
+(defn ^:export init! []
   (mount-root))
+
+(init!)
